@@ -78,7 +78,7 @@ let recoveryTimer = null;
 
 let timerAudioContext = null;
 let timerCueBuffer = null;
-
+let timerCuePlaying = false;
 let wakeLock = null;
 let wakePending = false;
 let wakeWanted = false;
@@ -202,6 +202,7 @@ async function playCurrent() {
 ===================================================== */
 
 async function restoreRadio(reason = '') {
+  if (timerCuePlaying) return;
   if (!radioWanted) return;
   if (recoveringRadio) return;
   if (!currentStation().url) return;
@@ -411,12 +412,42 @@ window.timerEnableSound = async () => {
 // 沿用計時器原本的 timerSpeak(...)，每次呼叫播放一次短音效。
 window.timerSpeak = async () => {
   if (!(await window.timerEnableSound())) return;
+  if (timerCuePlaying) return;
 
   const cue = timerAudioContext.createBufferSource();
   cue.buffer = timerCueBuffer;
   cue.connect(timerAudioContext.destination);
-  cue.start();
+
+  const shouldResumeRadio = radioWanted;
+  const version = playbackVersion;
+
+  const finishCue = () => {
+    timerCuePlaying = false;
+    cue.disconnect();
+
+    // 如果使用者停止、暫停或切換了電台，就以最新操作為準。
+    if (shouldResumeRadio && radioWanted && version === playbackVersion) {
+      void restoreRadio('計時器槍聲播完');
+    }
+  };
+
+  cue.onended = finishCue;
+  timerCuePlaying = true;
+
+  if (shouldResumeRadio) {
+    cancelRecovery();
+    audio.pause();
+  }
+
+  try {
+    cue.start();
+  } catch (error) {
+    finishCue();
+    console.warn('無法播放計時器槍聲：', error);
+  }
 };
+
+這裡用 audio.pause(
 
 /* =====================================================
    Audio Session 狀態監聽
