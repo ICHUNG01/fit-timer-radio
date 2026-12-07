@@ -1,6 +1,5 @@
-
 /* =====================================================
-   iPhone / Safari Audio Session 相容性設定
+   iPhone / Safari Audio Session
 ===================================================== */
 
 function setupAudioSession() {
@@ -59,7 +58,7 @@ const STATIONS = [
 ];
 
 /* =====================================================
-   HTML 元件
+   HTML 元件與狀態
 ===================================================== */
 
 const audio = document.getElementById('radio-audio');
@@ -71,35 +70,21 @@ const desc = document.getElementById('radio-desc');
 const select = document.getElementById('station-select');
 const link = document.getElementById('radio-link');
 
-/* =====================================================
-   全域狀態
-===================================================== */
-
 let currentIndex = 0;
-
-// 使用者是否希望收音機持續播放
 let radioWanted = false;
-
-// 避免重複恢復播放
 let recoveringRadio = false;
-
-// 播放操作版本，避免舊操作影響新操作
 let playbackVersion = 0;
-
-// 語音播放狀態
-let activeSpeech = null;
-let speechVersion = 0;
-
-// 收音機恢復計時器
 let recoveryTimer = null;
 
-// 螢幕常亮
+let timerAudioContext = null;
+let timerCueBuffer = null;
+
 let wakeLock = null;
 let wakePending = false;
 let wakeWanted = false;
 
 /* =====================================================
-   電台基本功能
+   電台介面
 ===================================================== */
 
 function currentStation() {
@@ -115,10 +100,8 @@ function populateSelect() {
 
   STATIONS.forEach((station, idx) => {
     const option = document.createElement('option');
-
     option.value = String(idx);
     option.textContent = station.name;
-
     select.appendChild(option);
   });
 }
@@ -143,7 +126,7 @@ function updateStationUI() {
 }
 
 /* =====================================================
-   取消自動恢復
+   播放與停止
 ===================================================== */
 
 function cancelRecovery() {
@@ -153,14 +136,9 @@ function cancelRecovery() {
   }
 }
 
-/* =====================================================
-   停止播放
-===================================================== */
-
 function stopPlayback(message = '已停止') {
   radioWanted = false;
   playbackVersion++;
-
   cancelRecovery();
 
   audio.pause();
@@ -170,13 +148,8 @@ function stopPlayback(message = '已停止') {
   audio.load();
 
   toggle.textContent = '▶ 播放電台';
-
   setStatus(message);
 }
-
-/* =====================================================
-   播放目前電台
-===================================================== */
 
 async function playCurrent() {
   setupAudioSession();
@@ -185,18 +158,14 @@ async function playCurrent() {
 
   if (!station.url) {
     radioWanted = false;
-
     setStatus('此電台請改用下方官方網站播放');
-
     updateStationUI();
-
     return;
   }
 
   cancelRecovery();
 
   const version = ++playbackVersion;
-
   radioWanted = true;
 
   if (audio.getAttribute('src') !== station.url) {
@@ -204,7 +173,6 @@ async function playCurrent() {
   }
 
   setStatus(`正在連線 ${station.name}…`);
-
   toggle.textContent = '❚❚ 暫停電台';
 
   try {
@@ -215,45 +183,36 @@ async function playCurrent() {
     }
 
     toggle.textContent = '❚❚ 暫停電台';
-
     setStatus(`正在播放：${station.name}`);
-
     console.log('電台播放成功：', station.name);
-
   } catch (err) {
     if (version !== playbackVersion) {
       return;
     }
 
     console.error('電台播放失敗：', err);
-
     radioWanted = false;
-
     setStatus('無法播放這個電台，請切換其他電台試試');
-
     toggle.textContent = '▶ 播放電台';
   }
 }
 
 /* =====================================================
-   iPhone 音訊自動恢復
+   音訊自動恢復
 ===================================================== */
 
 async function restoreRadio(reason = '') {
   if (!radioWanted) return;
   if (recoveringRadio) return;
-  if (activeSpeech !== null) return;
   if (!currentStation().url) return;
 
   setupAudioSession();
 
-  // 收音機沒有被暫停時，不重新連線
   if (!audio.paused && !audio.ended) {
     return;
   }
 
   const version = playbackVersion;
-
   recoveringRadio = true;
 
   console.log('嘗試恢復收音機：', reason);
@@ -266,32 +225,21 @@ async function restoreRadio(reason = '') {
     }
 
     toggle.textContent = '❚❚ 暫停電台';
-
     setStatus(`正在播放：${currentStation().name}`);
-
     console.log('收音機恢復成功');
-
   } catch (err) {
     if (version !== playbackVersion || !radioWanted) {
       return;
     }
 
     console.warn('收音機恢復失敗：', err);
-
     radioWanted = false;
-
     toggle.textContent = '▶ 播放電台';
-
     setStatus('音訊已中斷，請按播放重新連線');
-
   } finally {
     recoveringRadio = false;
   }
 }
-
-/* =====================================================
-   延遲恢復播放
-===================================================== */
 
 function scheduleRecovery(delay = 300, reason = '') {
   cancelRecovery();
@@ -300,38 +248,31 @@ function scheduleRecovery(delay = 300, reason = '') {
 
   recoveryTimer = setTimeout(() => {
     recoveryTimer = null;
-
     restoreRadio(reason);
-
   }, delay);
 }
 
 /* =====================================================
-   播放／暫停按鈕
+   播放按鈕與電台切換
 ===================================================== */
 
 async function onToggle() {
   if (radioWanted) {
     radioWanted = false;
     playbackVersion++;
-
     cancelRecovery();
 
     audio.pause();
 
     toggle.textContent = '▶ 播放電台';
-
     setStatus('已暫停');
-
     return;
   }
 
+  // 利用播放電台的點擊，先啟用計時器提示音。
+  void window.timerEnableSound();
   await playCurrent();
 }
-
-/* =====================================================
-   切換電台
-===================================================== */
 
 function onStationChange() {
   const wasPlaying = radioWanted;
@@ -339,9 +280,7 @@ function onStationChange() {
   stopPlayback('已切換電台');
 
   currentIndex = Number(select.value) || 0;
-
   updateStationUI();
-
   setStatus(`已選擇：${currentStation().name}`);
 
   if (wasPlaying) {
@@ -350,14 +289,13 @@ function onStationChange() {
 }
 
 /* =====================================================
-   收音機事件監聽
+   收音機事件
 ===================================================== */
 
 audio.addEventListener('playing', () => {
   if (!radioWanted) return;
 
   toggle.textContent = '❚❚ 暫停電台';
-
   setStatus(`正在播放：${currentStation().name}`);
 });
 
@@ -366,12 +304,7 @@ audio.addEventListener('pause', () => {
 
   if (radioWanted) {
     setStatus('音訊暫時中斷，等待恢復…');
-
-    // 語音正在播放時，等語音結束再恢復
-    if (activeSpeech === null) {
-      scheduleRecovery(300, '系統暫停音訊');
-    }
-
+    scheduleRecovery(300, '系統暫停音訊');
   } else {
     toggle.textContent = '▶ 播放電台';
   }
@@ -386,7 +319,6 @@ audio.addEventListener('waiting', () => {
 audio.addEventListener('stalled', () => {
   if (radioWanted) {
     console.warn('收音機串流暫時停滯');
-
     setStatus('串流連線暫時停滯…');
   }
 });
@@ -403,17 +335,11 @@ audio.addEventListener('error', () => {
   console.error('收音機音訊錯誤：', audio.error);
 
   radioWanted = false;
-
   cancelRecovery();
 
   toggle.textContent = '▶ 播放電台';
-
   setStatus('串流播放失敗，請切換其他電台或重新播放');
 });
-
-/* =====================================================
-   按鈕事件
-===================================================== */
 
 toggle.addEventListener('click', onToggle);
 
@@ -424,71 +350,72 @@ stop.addEventListener('click', () => {
 select.addEventListener('change', onStationChange);
 
 /* =====================================================
-   運動計時器語音
-   iPhone / Safari 相容性修改
+   運動計時器槍聲提示
 ===================================================== */
 
-window.timerSpeak = (message) => {
-  if (!('speechSynthesis' in window)) {
-    return;
-  }
-
-  setupAudioSession();
-
-  const version = ++speechVersion;
-
-  const u = new SpeechSynthesisUtterance(
-    String(message)
+function createTimerCue(context) {
+  const duration = 0.20;
+  const sampleRate = context.sampleRate;
+  const buffer = context.createBuffer(
+    1,
+    Math.ceil(duration * sampleRate),
+    sampleRate
   );
+  const samples = buffer.getChannelData(0);
+  let lowNoise = 0;
 
-  u.lang = 'en-US';
-  u.rate = 1.05;
-  u.volume = 0.9;
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / sampleRate;
+    const noise = Math.random() * 2 - 1;
+    lowNoise += 0.12 * (noise - lowNoise);
 
-  // 保留語音物件
-  activeSpeech = u;
+    const attack = Math.min(t / 0.001, 1);
+    const crack = noise * 0.38 * Math.exp(-t / 0.012);
+    const tail = lowNoise * 0.44 * Math.exp(-t / 0.030);
+    const thump =
+      Math.sin(2 * Math.PI * 105 * t) * 0.15 * Math.exp(-t / 0.021);
 
-  console.log('準備播放語音：', message);
-
-  u.onstart = () => {
-    console.log('語音開始：', message);
-  };
-
-  function finishSpeech() {
-    // 避免先前語音的事件干擾目前語音
-    if (version !== speechVersion) {
-      return;
-    }
-
-    activeSpeech = null;
-
-    setupAudioSession();
-
-    console.log('語音結束：', message);
-
-    // 語音結束後檢查收音機
-    if (radioWanted) {
-      scheduleRecovery(300, '計時器語音結束');
-    }
+    samples[i] = attack * (crack + tail + thump);
   }
 
-  u.onend = finishSpeech;
+  return buffer;
+}
 
-  u.onerror = (event) => {
-    console.warn('語音播放錯誤：', event.error);
-
-    finishSpeech();
-  };
-
+// 可在「開始計時」按鈕的點擊事件中呼叫。
+window.timerEnableSound = async () => {
   try {
-    // 不再每次呼叫 speechSynthesis.cancel()
-    window.speechSynthesis.speak(u);
+    const AudioContextClass =
+      window.AudioContext || window.webkitAudioContext;
 
-  } catch (err) {
-    console.error('無法播放計時器語音：', err);
+    if (!AudioContextClass) return false;
 
-    finishSpeech();
+    if (!timerAudioContext) {
+      timerAudioContext = new AudioContextClass();
+    }
+
+    if (!timerCueBuffer) {
+      timerCueBuffer = createTimerCue(timerAudioContext);
+    }
+
+    if (timerAudioContext.state !== 'running') {
+      await timerAudioContext.resume();
+    }
+
+    return timerAudioContext.state === 'running';
+  } catch (error) {
+    console.warn('無法啟用計時器提示音：', error);
+    return false;
   }
+};
+
+// 沿用計時器原本的 timerSpeak(...)，每次呼叫播放一次短音效。
+window.timerSpeak = async () => {
+  if (!(await window.timerEnableSound())) return;
+
+  const cue = timerAudioContext.createBufferSource();
+  cue.buffer = timerCueBuffer;
+  cue.connect(timerAudioContext.destination);
+  cue.start();
 };
 
 /* =====================================================
@@ -497,31 +424,26 @@ window.timerSpeak = (message) => {
 
 if ('audioSession' in navigator) {
   try {
-    navigator.audioSession.addEventListener(
-      'statechange',
-      () => {
-        const state = navigator.audioSession.state;
+    navigator.audioSession.addEventListener('statechange', () => {
+      const state = navigator.audioSession.state;
 
-        console.log('Audio Session 狀態：', state);
+      console.log('Audio Session 狀態：', state);
 
-        if (state === 'active' && radioWanted) {
-          scheduleRecovery(300, 'Audio Session 恢復');
-        }
+      if (state === 'active' && radioWanted) {
+        scheduleRecovery(300, 'Audio Session 恢復');
       }
-    );
-
+    });
   } catch (err) {
     console.warn('無法監聽 Audio Session：', err);
   }
 }
 
 /* =====================================================
-   螢幕常亮 Wake Lock
+   螢幕常亮
 ===================================================== */
 
 window.timerWake = async (enable) => {
   let msg = '';
-
   wakeWanted = enable;
 
   try {
@@ -532,7 +454,6 @@ window.timerWake = async (enable) => {
 
       if (wakePending) return;
 
-      // 避免重複申請 Wake Lock
       if (wakeLock && !wakeLock.released) {
         return;
       }
@@ -542,7 +463,7 @@ window.timerWake = async (enable) => {
       try {
         const lock = await navigator.wakeLock.request('screen');
 
-        // 避免申請期間已經停止計時
+        // 申請期間如果已停止計時，立即釋放。
         if (!wakeWanted) {
           await lock.release();
           return;
@@ -550,7 +471,7 @@ window.timerWake = async (enable) => {
 
         wakeLock = lock;
 
-        wakeLock.addEventListener('release', () => {
+        lock.addEventListener('release', () => {
           console.log('Wake Lock 已釋放');
 
           if (wakeLock === lock) {
@@ -559,66 +480,52 @@ window.timerWake = async (enable) => {
         });
 
         msg = '螢幕常亮已啟用';
-
       } finally {
         wakePending = false;
       }
-
     } else {
       if (wakeLock) {
         const lock = wakeLock;
-
         wakeLock = null;
-
         await lock.release();
       }
 
       msg = '已停止螢幕常亮';
     }
-
   } catch (err) {
     console.warn('Wake Lock 錯誤：', err);
-
     msg = '無法保持螢幕常亮（可能是系統限制）';
   }
 
   const wakeStatus = document.getElementById('wake-status');
 
   if (wakeStatus) {
-    wakeStatus.textContent =
-      msg || '螢幕常亮須保持網頁在前景';
+    wakeStatus.textContent = msg || '螢幕常亮須保持網頁在前景';
   }
 };
 
 /* =====================================================
-   Safari 切換前景／背景
+   回到 Safari 前景時恢復播放及螢幕常亮
 ===================================================== */
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     setupAudioSession();
 
-    // 回到 Safari 時檢查收音機
     if (radioWanted) {
       scheduleRecovery(300, '網頁回到前景');
     }
 
-    // 計時中重新取得螢幕常亮
-    if (
-      window.timerIsRunning &&
-      document.getElementById('wake').checked
-    ) {
+    if (window.timerIsRunning && document.getElementById('wake').checked) {
       window.timerWake(true);
     }
   }
 });
 
 /* =====================================================
-   網頁初始化
+   初始化
 ===================================================== */
 
 populateSelect();
-
 updateStationUI();
-
 setStatus('請先選擇電台，再按播放');
